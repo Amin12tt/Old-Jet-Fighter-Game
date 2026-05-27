@@ -1,0 +1,744 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Fly_Shooter by Amin</title>
+  <style>
+    body, html {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      background: radial-gradient(circle at center, #030615 0%, #000 60%);
+      color: #fff;
+      font-family: Arial, sans-serif;
+      overflow: hidden;
+    }
+    #gameArea {
+      display: block;
+      width: min(480px, calc(100vw - 40px));
+      height: auto;
+      max-height: calc(100vh - 40px);
+      background: radial-gradient(circle at center, #102030 0%, #000 65%);
+      border: 2px solid #79c7ff;
+      box-shadow: 0 0 40px rgba(80, 200, 255, 0.22);
+    }
+    #status {
+      position: absolute;
+      left: 10px;
+      top: 10px;
+      z-index: 10;
+      color: #cddc39;
+      font-size: 14px;
+      text-shadow: 0 0 10px rgba(0,0,0,0.8);
+    }
+    #serverInfo {
+      position: absolute;
+      right: 10px;
+      top: 10px;
+      z-index: 10;
+      color: #80d8ff;
+      font-size: 12px;
+      text-align: right;
+    }
+    #status {
+      position: absolute;
+      left: 10px;
+      top: 10px;
+      z-index: 10;
+      color: #cddc39;
+      font-size: 14px;
+      text-shadow: 0 0 10px rgba(0,0,0,0.8);
+    }
+    #serverInfo {
+      position: absolute;
+      right: 10px;
+      top: 10px;
+      z-index: 10;
+      color: #80d8ff;
+      font-size: 12px;
+      text-align: right;
+    }
+  </style>
+</head>
+<body>
+<div id="status"></div>
+<div id="serverInfo"></div>
+<canvas id="gameArea" width="480" height="640"></canvas>
+<script>
+const canvas = document.getElementById('gameArea');
+const ctx = canvas.getContext('2d');
+const status = document.getElementById('status');
+const serverInfo = document.getElementById('serverInfo');
+
+const state = {
+  score: 0,
+  gameOver: false,
+  msg: 'Select single or 2 player to start.',
+  mode: 'menu',
+  choice: null,
+  killCount: 0,
+  wave: 1,
+  playerName: '',
+  highScore: { name: '---', score: 0 },
+  lastPowerupAt: 0,
+};
+
+const player1 = {
+  x: canvas.width / 2 - 18,
+  y: canvas.height - 80,
+  w: 36,
+  h: 48,
+  speed: 4.2,
+  cooldown: 0,
+  cooldownBase: 20,
+  bullets: [],
+  color: '#74d0ff',
+  controls: {up: 'w', down: 's', left: 'a', right: 'd', shoot: ' '},
+  disabled: false,
+  fireMode: 'single',
+};
+
+const player2 = {
+  x: canvas.width / 2 - 18,
+  y: canvas.height - 140,
+  w: 36,
+  h: 48,
+  speed: 4.0,
+  cooldown: 0,
+  cooldownBase: 22,
+  bullets: [],
+  active: false,
+  color: '#ff99ff',
+  controls: {up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', shoot: 'Enter'},
+  disabled: false,
+  fireMode: 'single',
+};
+
+const enemy = {
+  x: canvas.width / 2 - 20,
+  y: 40,
+  w: 40,
+  h: 40,
+  speed: 1.0,
+  direction: 1,
+  vx: 1,
+  vy: 0.5,
+  alive: true,
+  bullets: [],
+  reload: 0,
+  type: 0,
+  pattern: 'sweep',
+};
+
+const powerup = {
+  active: false,
+  x: 0,
+  y: 0,
+  w: 24,
+  h: 24,
+  speed: 2,
+  type: '',
+};
+
+const powerupTypes = ['rapid', 'spread', 'burst'];
+
+const keys = {};
+
+window.addEventListener('keydown', e => {
+  keys[e.key] = true;
+
+  if (state.mode === 'menu') {
+    if (e.key === '1') {
+      state.choice = 'single';
+      state.msg = 'Single Player selected. Press ENTER to start.';
+    }
+    if (e.key === '2') {
+      state.choice = 'two';
+      state.msg = '2 Player selected. Press ENTER to start.';
+    }
+    if (/^[a-zA-Z0-9 ]$/.test(e.key) && state.playerName.length < 12) {
+      state.playerName += e.key.toUpperCase();
+      state.msg = 'Type your name, then choose 1 or 2 and press ENTER.';
+    }
+    if (e.key === 'Backspace') {
+      state.playerName = state.playerName.slice(0, -1);
+      state.msg = 'Type your name, then choose 1 or 2 and press ENTER.';
+    }
+    if (e.key === 'Enter' && state.choice) {
+      startGame();
+    }
+    return;
+  }
+
+  if (state.gameOver) {
+    if (e.key === 'Enter') {
+      startGame();
+    }
+    if (e.key === 'Escape') {
+      state.mode = 'menu';
+      state.msg = 'Select single or 2 player to start.';
+    }
+    return;
+  }
+
+  if (e.key === 'Escape') {
+    state.mode = 'menu';
+    state.msg = 'Select single or 2 player to start.';
+  }
+});
+window.addEventListener('keyup', e => {
+  keys[e.key] = false;
+});
+
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function loadHighScore() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('flyShooterHighScore'));
+    if (saved && typeof saved.score === 'number' && typeof saved.name === 'string') {
+      state.highScore = saved;
+    }
+  } catch (error) {
+    // ignore invalid storage
+  }
+}
+
+function saveHighScore() {
+  if (state.score > state.highScore.score) {
+    state.highScore = {name: state.playerName || 'Pilot', score: state.score};
+    localStorage.setItem('flyShooterHighScore', JSON.stringify(state.highScore));
+  }
+}
+
+function playSound(frequency, duration, type = 'sine') {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.value = frequency;
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    gain.gain.setValueAtTime(0.001, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.15, ctx.currentTime + 0.01);
+    osc.start(ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration / 1000);
+    osc.stop(ctx.currentTime + duration / 1000 + 0.02);
+  } catch (error) {
+    // audio unsupported
+  }
+}
+
+function shootSound() {
+  playSound(920, 80, 'square');
+}
+
+function hitSound() {
+  playSound(240, 180, 'triangle');
+}
+
+function killSound() {
+  playSound(560, 160, 'sawtooth');
+}
+
+function menuSound() {
+  playSound(720, 100, 'triangle');
+}
+
+function fireWeapon(ship) {
+  shootSound();
+  if (ship.fireMode === 'spread') {
+    ship.bullets.push({x: ship.x + ship.w/2 - 12, y: ship.y - 10, w: 6, h: 12, speed: 7});
+    ship.bullets.push({x: ship.x + ship.w/2 - 3, y: ship.y - 10, w: 6, h: 12, speed: 7});
+    ship.bullets.push({x: ship.x + ship.w/2 + 6, y: ship.y - 10, w: 6, h: 12, speed: 7});
+  } else if (ship.fireMode === 'burst') {
+    for (let i = 0; i < 3; i += 1) {
+      ship.bullets.push({x: ship.x + ship.w/2 - 3, y: ship.y - 10 - i * 8, w: 6, h: 12, speed: 7});
+    }
+  } else {
+    ship.bullets.push({x: ship.x + ship.w/2 - 3, y: ship.y - 10, w: 6, h: 12, speed: 7});
+  }
+}
+
+function spawnPowerup() {
+  if (powerup.active) return;
+  powerup.active = true;
+  powerup.type = powerupTypes[Math.floor(Math.random() * powerupTypes.length)];
+  powerup.x = 30 + Math.random() * (canvas.width - 60 - powerup.w);
+  powerup.y = -powerup.h;
+  powerup.speed = 2.5;
+}
+
+function collectPowerup(ship) {
+  ship.powerup = {type: powerup.type, expiresAt: Date.now() + 10000};
+  if (powerup.type === 'rapid') {
+    ship.cooldownBase = Math.max(8, ship.cooldownBase - 8);
+    ship.fireMode = 'single';
+  } else if (powerup.type === 'spread') {
+    ship.fireMode = 'spread';
+  } else if (powerup.type === 'burst') {
+    ship.fireMode = 'burst';
+  }
+  state.msg = `Powerup ${powerup.type} collected!`;
+  powerup.active = false;
+}
+
+function enableRevive(ship, playerId) {
+  if (!ship.disabled || !ship.disabledUntil) return;
+  if (Date.now() >= ship.disabledUntil) {
+    ship.disabled = false;
+    ship.disabledUntil = 0;
+    if (playerId === 1) state.player1Health = Math.max(1, state.player1Health);
+    if (playerId === 2) state.player2Health = Math.max(1, state.player2Health);
+    state.msg = `Player ${playerId} revived!`;
+  }
+}
+
+function resetEnemy() {
+  enemy.x = 40 + Math.random() * (canvas.width - 120);
+  enemy.y = 40 + Math.random() * 40;
+  enemy.direction = Math.random() > 0.5 ? 1 : -1;
+  enemy.vx = Math.sign(Math.random() - 0.5) || 1;
+  enemy.vy = 0.35 + Math.random() * 0.25;
+  enemy.type = Math.min(2, Math.floor(state.killCount / 4));
+  enemy.pattern = ['sweep', 'zigzag', 'chase'][Math.min(2, Math.floor(state.killCount / 5))];
+  enemy.speed = 1 + Math.random() * 0.4 + Math.min(0.8, state.killCount * 0.08);
+  enemy.alive = true;
+  enemy.bullets = [];
+  enemy.reload = 120 - Math.min(50, Math.floor(state.killCount * 2));
+}
+
+function resetPlayers() {
+  player1.x = canvas.width / 2 - player1.w / 2;
+  player1.y = canvas.height - 80;
+  player1.bullets = [];
+  player1.cooldown = 0;
+  player1.disabled = false;
+  player1.disabledUntil = 0;
+  player1.powerup = {type: 'none', expiresAt: 0};
+  player1.cooldownBase = 20;
+  player1.fireMode = 'single';
+
+  if (player2.active) {
+    player2.x = canvas.width / 2 - player2.w / 2;
+    player2.y = canvas.height - 140;
+    player2.bullets = [];
+    player2.cooldown = 0;
+    player2.disabled = false;
+    player2.disabledUntil = 0;
+    player2.powerup = {type: 'none', expiresAt: 0};
+    player2.cooldownBase = 22;
+    player2.fireMode = 'single';
+  }
+}
+
+function startGame() {
+  state.mode = 'playing';
+  state.gameOver = false;
+  state.player1Health = 3;
+  state.player2Health = 3;
+  state.score = 0;
+  state.killCount = 0;
+  player2.active = state.choice === 'two';
+  state.msg = player2.active
+    ? '2 Player mode: WASD+Space and Arrows+Enter.'
+    : 'Single Player: WASD+Space.';
+  state.playerName = state.playerName.trim() || 'Pilot';
+  resetPlayers();
+  resetEnemy();
+  powerup.active = false;
+  menuSound();
+}
+
+function restartAfterHit(playerId) {
+  const player = playerId === 2 ? player2 : player1;
+  if (playerId === 2) {
+    state.player2Health = Math.max(0, state.player2Health - 1);
+  } else {
+    state.player1Health = Math.max(0, state.player1Health - 1);
+  }
+
+  const bothLost = state.player1Health <= 0 && (!player2.active || state.player2Health <= 0);
+  if (bothLost) {
+    state.gameOver = true;
+    state.msg = 'GAME OVER - Press ENTER to retry or ESC for menu.';
+    saveHighScore();
+    return;
+  }
+
+  player.disabled = true;
+  player.disabledUntil = Date.now() + 3000;
+  player.bullets = [];
+  state.msg = `Player ${playerId} is out for 3 seconds.`;
+}
+
+function drawScore() {
+  ctx.fillStyle = '#cfffcf';
+  ctx.font = '18px monospace';
+  ctx.fillText('SCORE: ' + state.score, 14, 26);
+}
+
+function drawHealth() {
+  ctx.fillStyle = '#ffc107';
+  ctx.font = '16px monospace';
+  ctx.fillText(`P1 HP: ${state.player1Health}`, 14, 50);
+  if (player2.active) {
+    ctx.fillStyle = '#ff66cc';
+    ctx.fillText(`P2 HP: ${state.player2Health}`, 14, 74);
+  }
+}
+
+function drawPlayer(ship) {
+  ctx.globalAlpha = ship.disabled ? 0.4 : 1;
+  ctx.fillStyle = ship.color;
+  ctx.beginPath();
+  ctx.moveTo(ship.x + ship.w / 2, ship.y);
+  ctx.lineTo(ship.x + ship.w, ship.y + ship.h);
+  ctx.lineTo(ship.x, ship.y + ship.h);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#2c91d1';
+  ctx.fillRect(ship.x + 10, ship.y + 8, 16, 26);
+  ctx.globalAlpha = 1;
+  if (ship.powerup && ship.powerup.type !== 'none' && !ship.disabled) {
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '10px monospace';
+    ctx.fillText(ship.powerup.type.toUpperCase(), ship.x - 5, ship.y + ship.h + 12);
+  }
+}
+
+function drawEnemy() {
+  if (!enemy.alive) return;
+  ctx.save();
+  if (enemy.type === 0) {
+    ctx.fillStyle = '#ff4444';
+    ctx.fillRect(enemy.x, enemy.y, enemy.w, enemy.h);
+    ctx.fillStyle = '#ffcc33';
+    ctx.fillRect(enemy.x + 10, enemy.y + 12, 20, 16);
+  } else if (enemy.type === 1) {
+    ctx.fillStyle = '#ff5a9b';
+    ctx.beginPath();
+    ctx.moveTo(enemy.x + enemy.w / 2, enemy.y);
+    ctx.lineTo(enemy.x + enemy.w, enemy.y + enemy.h);
+    ctx.lineTo(enemy.x, enemy.y + enemy.h);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#ffd05b';
+    ctx.fillRect(enemy.x + 8, enemy.y + 18, 24, 10);
+  } else {
+    ctx.fillStyle = '#6cffb3';
+    ctx.beginPath();
+    ctx.moveTo(enemy.x + enemy.w / 2, enemy.y);
+    ctx.lineTo(enemy.x + enemy.w, enemy.y + enemy.h / 2);
+    ctx.lineTo(enemy.x + enemy.w / 2, enemy.y + enemy.h);
+    ctx.lineTo(enemy.x, enemy.y + enemy.h / 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#35a7ff';
+    ctx.fillRect(enemy.x + 10, enemy.y + 14, 20, 12);
+  }
+  ctx.restore();
+}
+
+function drawBullets() {
+  ctx.fillStyle = '#a0ff78';
+  player1.bullets.forEach(b => ctx.fillRect(b.x, b.y, b.w, b.h));
+  if (player2.active) {
+    ctx.fillStyle = '#ffaaff';
+    player2.bullets.forEach(b => ctx.fillRect(b.x, b.y, b.w, b.h));
+  }
+  ctx.fillStyle = '#ff9980';
+  enemy.bullets.forEach(b => ctx.fillRect(b.x, b.y, b.w, b.h));
+  if (powerup.active) {
+    ctx.save();
+    ctx.fillStyle = powerup.type === 'rapid' ? '#4ff' : powerup.type === 'spread' ? '#f4f' : '#ff4';
+    ctx.fillRect(powerup.x, powerup.y, powerup.w, powerup.h);
+    ctx.fillStyle = '#000';
+    ctx.font = '12px monospace';
+    ctx.fillText(powerup.type[0].toUpperCase(), powerup.x + 6, powerup.y + 16);
+    ctx.restore();
+  }
+}
+
+function collide(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function updateShip(ship) {
+  if (state.gameOver || ship.disabled) return;
+  if (keys[ship.controls.up]) ship.y -= ship.speed;
+  if (keys[ship.controls.down]) ship.y += ship.speed;
+  if (keys[ship.controls.left]) ship.x -= ship.speed;
+  if (keys[ship.controls.right]) ship.x += ship.speed;
+  ship.x = clamp(ship.x, 0, canvas.width - ship.w);
+  ship.y = clamp(ship.y, 0, canvas.height - ship.h);
+
+  if (keys[ship.controls.shoot] && ship.cooldown <= 0) {
+    fireWeapon(ship);
+    ship.cooldown = ship.cooldownBase;
+  }
+  if (ship.cooldown > 0) ship.cooldown -= 1;
+  if (ship.powerup && ship.powerup.expiresAt && Date.now() > ship.powerup.expiresAt) {
+    ship.powerup = {type: 'none', expiresAt: 0};
+    ship.cooldownBase = ship === player1 ? 20 : 22;
+    ship.fireMode = 'single';
+  }
+}
+
+function updateEnemy() {
+  if (!enemy.alive) return;
+  if (enemy.pattern === 'sweep') {
+    enemy.x += enemy.vx * enemy.speed;
+    if (enemy.x < 14 || enemy.x > canvas.width - enemy.w - 14) {
+      enemy.vx *= -1;
+    }
+    enemy.y += Math.sin(Date.now() / 700) * 0.2;
+  } else if (enemy.pattern === 'zigzag') {
+    enemy.x += Math.sin(Date.now() / 250) * enemy.speed * 0.8;
+    enemy.y += enemy.vy;
+    if (enemy.x < 14) enemy.x = 14;
+    if (enemy.x > canvas.width - enemy.w - 14) enemy.x = canvas.width - enemy.w - 14;
+    if (enemy.y > 120) enemy.y = 120;
+  } else {
+    const targetX = player2.active && !player2.disabled ? player2.x : player1.x;
+    if (enemy.x + enemy.w / 2 < targetX + player1.w / 2) {
+      enemy.x += enemy.speed * 0.6;
+    } else {
+      enemy.x -= enemy.speed * 0.6;
+    }
+    enemy.y += enemy.vy;
+    if (enemy.y > 120) enemy.y = 120;
+  }
+  enemy.reload -= 1;
+  if (enemy.reload <= 0) {
+    const bulletSpeed = 3.6 + state.killCount * 0.08;
+    if (enemy.type === 2) {
+      enemy.bullets.push({x: enemy.x + 2, y: enemy.y + enemy.h, w: 6, h: 10, speed: bulletSpeed});
+      enemy.bullets.push({x: enemy.x + enemy.w - 10, y: enemy.y + enemy.h, w: 6, h: 10, speed: bulletSpeed});
+    } else {
+      enemy.bullets.push({x: enemy.x + enemy.w/2 - 4, y: enemy.y + enemy.h, w: 8, h: 12, speed: bulletSpeed});
+    }
+    enemy.reload = 100 - Math.min(50, state.killCount * 2);
+  }
+}
+
+function updateBullets() {
+  player1.bullets = player1.bullets.filter(b => b.y > -20);
+  player1.bullets.forEach(b => b.y -= b.speed);
+  if (player2.active) {
+    player2.bullets = player2.bullets.filter(b => b.y > -20);
+    player2.bullets.forEach(b => b.y -= b.speed);
+  }
+  enemy.bullets = enemy.bullets.filter(b => b.y < canvas.height + 20);
+  enemy.bullets.forEach(b => b.y += b.speed);
+
+  if (powerup.active) {
+    powerup.y += powerup.speed;
+    if (powerup.y > canvas.height + powerup.h) {
+      powerup.active = false;
+    }
+  }
+}
+
+function processCollisions() {
+  if (enemy.alive) {
+    const player1HitIndex = player1.bullets.findIndex(bullet => collide(bullet, enemy));
+    const player2HitIndex = player2.active ? player2.bullets.findIndex(bullet => collide(bullet, enemy)) : -1;
+    if (player1HitIndex !== -1 || player2HitIndex !== -1) {
+      enemy.alive = false;
+      if (player1HitIndex !== -1) {
+        player1.bullets.splice(player1HitIndex, 1);
+      } else {
+        player2.bullets.splice(player2HitIndex, 1);
+      }
+      state.score += 100 + Math.floor(state.score * 0.1);
+      state.killCount += 1;
+      state.msg = 'Enemy down! Next wave is tougher.';
+      killSound();
+      if (state.killCount % 3 === 0) { spawnPowerup(); }
+      setTimeout(resetEnemy, 1200);
+    }
+  }
+
+  if (powerup.active) {
+    if (collide(powerup, player1) && !player1.disabled) {
+      collectPowerup(player1);
+    }
+    if (player2.active && powerup.active && collide(powerup, player2) && !player2.disabled) {
+      collectPowerup(player2);
+    }
+  }
+
+  enemy.bullets.forEach((bullet, i) => {
+    if (state.gameOver) return;
+    if (!player1.disabled && collide(bullet, player1)) {
+      enemy.bullets.splice(i, 1);
+      hitSound();
+      restartAfterHit(1);
+    } else if (player2.active && !player2.disabled && collide(bullet, player2)) {
+      enemy.bullets.splice(i, 1);
+      hitSound();
+      restartAfterHit(2);
+    }
+  });
+}
+
+function drawUI() {
+  drawScore();
+  drawHealth();
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '14px monospace';
+  ctx.fillText(state.msg, 14, 100);
+  if (powerup.active) {
+    ctx.fillStyle = '#8ff';
+    ctx.font = '12px monospace';
+    ctx.fillText(`Powerup: ${powerup.type}`, 14, 122);
+  }
+}
+
+function drawMenu() {
+  const pulse = Math.sin(Date.now() / 450) * 8;
+  ctx.fillStyle = '#02040e';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  const gridColor = 'rgba(120,200,255,0.08)';
+  for (let x = 0; x < canvas.width; x += 32) {
+    ctx.fillStyle = gridColor;
+    ctx.fillRect(x, 0, 1, canvas.height);
+  }
+  for (let y = 0; y < canvas.height; y += 32) {
+    ctx.fillStyle = gridColor;
+    ctx.fillRect(0, y, canvas.width, 1);
+  }
+
+  ctx.strokeStyle = '#00f8ff';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(26, 90, canvas.width - 52, canvas.height - 180);
+
+  ctx.fillStyle = 'rgba(0, 255, 214, 0.08)';
+  ctx.fillRect(42, 110, canvas.width - 84, 84);
+  ctx.fillStyle = '#39ffcb';
+  ctx.font = '30px monospace';
+  ctx.fillText('Fly_Shooter', 66, 146);
+  ctx.font = '16px monospace';
+  ctx.fillStyle = '#9bf';
+  ctx.fillText('by Amin', 68, 170);
+
+  ctx.fillStyle = '#9bf';
+  ctx.font = '18px monospace';
+  ctx.fillText('Select Mode', 70, 220);
+  ctx.fillStyle = '#fff';
+  ctx.font = '16px monospace';
+  ctx.fillText('1 - Single Player', 72, 260);
+  ctx.fillText('2 - 2 Player', 72, 292);
+  ctx.fillText('ENTER - Start Game', 72, 328);
+
+  ctx.fillStyle = '#8ff';
+  ctx.font = '14px monospace';
+  ctx.fillText('Player 1: WASD + SPACE', 72, 372);
+  ctx.fillText('Player 2: Arrow keys + ENTER', 72, 400);
+
+  ctx.fillStyle = '#cfffcf';
+  ctx.font = '16px monospace';
+  ctx.fillText('Pilot name:', 72, 450);
+  ctx.fillStyle = '#fff';
+  ctx.fillText(state.playerName || 'Type name here', 72, 478);
+
+  ctx.fillStyle = '#77ffce';
+  ctx.fillRect(72, 500, 340, 2);
+  ctx.fillStyle = '#50c3ff';
+  ctx.fillRect(72, 512, state.choice ? 200 + pulse : 120, 4);
+
+  ctx.fillStyle = '#cfffcf';
+  ctx.font = '16px monospace';
+  ctx.fillText(state.msg, 72, 540);
+  if (state.choice) {
+    ctx.fillStyle = '#ffd979';
+    ctx.fillText(`Selected: ${state.choice === 'two' ? '2 Player' : 'Single Player'}`, 72, 570);
+  }
+
+  ctx.strokeStyle = '#5dd1ff';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(80, 600);
+  ctx.lineTo(canvas.width - 80, 600);
+  ctx.stroke();
+  ctx.fillStyle = '#6dfffc';
+  ctx.font = '12px monospace';
+  ctx.fillText('High Score:', 80, 620);
+  ctx.fillText(`${state.highScore.name} - ${state.highScore.score}`, 220, 620);
+  ctx.font = '12px monospace';
+  ctx.fillText('ESC at any time to return to menu', 80, 640);
+}
+
+function drawBackground() {
+  const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+  gradient.addColorStop(0, '#001020');
+  gradient.addColorStop(1, '#000000');
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  for (let i = 0; i < 50; i += 1) {
+    const x = (i * 37 + Date.now() / 20) % canvas.width;
+    const y = (i * 95 + (Date.now() / 10)) % canvas.height;
+    ctx.fillStyle = 'rgba(200,240,255,0.05)';
+    ctx.fillRect(x, y, 2, 2);
+  }
+}
+
+function gameLoop() {
+  drawBackground();
+
+  if (state.mode === 'menu') {
+    drawMenu();
+    status.textContent = 'Press 1 or 2, then ENTER to start';
+    requestAnimationFrame(gameLoop);
+    return;
+  }
+
+  enableRevive(player1, 1);
+  if (player2.active) enableRevive(player2, 2);
+
+  updateShip(player1);
+  if (player2.active) updateShip(player2);
+  updateEnemy();
+  updateBullets();
+  processCollisions();
+  if (!player1.disabled) drawPlayer(player1);
+  if (player2.active && !player2.disabled) drawPlayer(player2);
+  drawEnemy();
+  drawBullets();
+  drawUI();
+
+  if (state.gameOver) {
+    status.textContent = 'GAME OVER - ENTER to retry, ESC for menu';
+  } else {
+    status.textContent = `Score: ${state.score}`;
+  }
+  requestAnimationFrame(gameLoop);
+}
+
+async function loadServerInfo() {
+  try {
+    const res = await fetch('/api');
+    const json = await res.json();
+    serverInfo.textContent = `Server: ${json.game} | ${json.description} | Score: ${json.score} | Health: ${json.health}`;
+  } catch (error) {
+    serverInfo.textContent = 'Server status unavailable';
+  }
+}
+
+loadHighScore();
+resetPlayers();
+resetEnemy();
+loadServerInfo();
+requestAnimationFrame(gameLoop);
+</script>
+</body>
+</html>
